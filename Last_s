@@ -1,0 +1,11 @@
+project.godot
+export_presets.cfg
+icon.svg
+README.md
+.gitignore
+.github/workflows/build-android.yml
+scenes/main.tscn
+scripts/main.gd
+scripts/level.gd
+scripts/player.gd
+scripts/controls.gd
