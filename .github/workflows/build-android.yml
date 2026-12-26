@@ -1,0 +1,65 @@
+name: Build Android APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+defaults:
+  run:
+    shell: bash
+env:
+  GODOT: 4.4.1-stable
+  TEMPLATES: 4.4.1.stable
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "build-tools;34.0.0" "platforms;android-34"
+      - name: Install Godot and templates
+        run: |
+          base="https://github.com/godotengine/godot/releases/download/$GODOT"
+          cd "$RUNNER_TEMP"
+          for f in "Godot_v${GODOT}_linux.x86_64.zip" "Godot_v${GODOT}_export_templates.tpz" SHA512-SUMS.txt; do
+            curl -fsSLO --retry 3 "$base/$f"
+          done
+          sha512sum -c --ignore-missing SHA512-SUMS.txt
+          unzip -q "Godot_v${GODOT}_linux.x86_64.zip"
+          sudo mv "Godot_v${GODOT}_linux.x86_64" /usr/local/bin/godot
+          dir="$HOME/.local/share/godot/export_templates/$TEMPLATES"
+          mkdir -p "$dir"
+          unzip -q "Godot_v${GODOT}_export_templates.tpz"
+          mv templates/* "$dir/"
+      - name: Configure signing and SDK
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          mkdir -p ~/.config/godot
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME" > ~/.config/godot/editor_settings-4.4.tres
+      - name: Validate project
+        run: |
+          godot --headless --path . --import 2>&1 | tee import.log
+          timeout 120 godot --headless --path . --quit-after 180 -- --smoke 2>&1 | tee run.log
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load" import.log run.log; then exit 1; fi
+      - name: Export debug APK
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ runner.temp }}/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          mkdir -p build
+          godot --headless --path . --export-debug "Android" build/last-signal.apk
+          test -s build/last-signal.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify build/last-signal.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: last-signal-debug-apk
+          path: build/last-signal.apk
+          if-no-files-found: error
